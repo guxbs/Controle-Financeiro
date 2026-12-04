@@ -639,6 +639,8 @@ let categoriasCustom = [];
 let orcamentos = {};
 let metaReserva = 0;
 let viagens = [];
+let migracoes = {};
+let credorMigracaoPerguntada = false;
 let workspaceKey = null;
 let unsubscribeFn = null;
 let editingId = null;
@@ -729,20 +731,41 @@ function subscribeData(){
     orcamentos = data.orcamentos || {};
     metaReserva = data.metaReserva || 0;
     viagens = data.viagens || [];
+    migracoes = data.migracoes || {};
     const migrou = migrateOldTripGastos();
     renderCategorySelects();
     populateMonthSelect();
     render();
     renderViagens();
     if(migrou){ persist(); }
+    maybeMigrarCredorCartao();
   }, err=>{
     console.error(err);
     showToast('Erro de sincronização — confira a configuração do Firebase.');
   });
 }
+// migração única: define "Cartão" como credor de todas as despesas que ainda não têm credor
+async function maybeMigrarCredorCartao(){
+  if(credorMigracaoPerguntada || migracoes.credorCartao) return;
+  const semCredor = transactions.filter(t=>t.tipo==='despesa' && !t.credor);
+  if(semCredor.length===0) return;
+  credorMigracaoPerguntada = true;
+  const ok = confirm('Encontrei ' + semCredor.length + ' despesas sem "quem devo pagar".\n\nQuer definir "Cartão" como credor de todas elas? Depois você edita só as que forem diferentes.\n\n(Essa pergunta aparece uma vez só.)');
+  if(ok){
+    transactions.forEach(t=>{ if(t.tipo==='despesa' && !t.credor) t.credor = 'Cartão'; });
+    recorrentes.forEach(r=>{ if(r.tipo==='despesa' && !r.credor) r.credor = 'Cartão'; });
+    migracoes.credorCartao = 'aplicado';
+    await persist();
+    showToast('Credor "Cartão" definido em ' + semCredor.length + ' despesas.');
+  } else {
+    migracoes.credorCartao = 'recusado';
+    await persist();
+  }
+}
+
 async function persist(){
   try{
-    await db.collection('workspaces').doc(workspaceKey).set({transactions, recorrentes, categoriasCustom, orcamentos, metaReserva, viagens});
+    await db.collection('workspaces').doc(workspaceKey).set({transactions, recorrentes, categoriasCustom, orcamentos, metaReserva, viagens, migracoes});
   }catch(e){
     console.error(e);
     showToast('Não foi possível salvar na nuvem.');
