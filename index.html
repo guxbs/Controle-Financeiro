@@ -579,7 +579,15 @@
       <a id="cancelEditLink">Cancelar edição</a>
     </div>
     <label class="checkline hide" id="fApplyFutureCheckline"><input type="checkbox" id="fApplyFuture" checked> Aplicar essa mudança a partir deste mês em diante (todos os futuros dessa recorrência)</label>
-    <label class="checkline hide" id="fApplyCredorGrupoCheckline"><input type="checkbox" id="fApplyCredorGrupo" checked> Aplicar o credor a todas as parcelas deste parcelamento</label>
+    <div class="form-row full hide" id="fParcelaEscopoRow">
+      <div><label>Aplicar as mudanças a</label>
+        <select id="fParcelaEscopo">
+          <option value="todas">Todas as parcelas deste parcelamento</option>
+          <option value="proximas">Esta e as próximas parcelas</option>
+          <option value="esta">Só esta parcela</option>
+        </select>
+      </div>
+    </div>
     <label class="checkline hide" id="fPromoteCheckline"><input type="checkbox" id="fPromote"> Transformar em recorrente a partir deste mês (gera os próximos 24 meses)</label>
     <div class="form-row">
       <div><label>Data</label><input type="date" id="fData"></div>
@@ -1093,8 +1101,8 @@ function startEdit(id){
   document.getElementById('fTipo').value = t.tipo;
   document.getElementById('fNatureza').value = t.natureza || 'pessoal';
   document.getElementById('fCredor').value = t.credor || '';
-  document.getElementById('fApplyCredorGrupoCheckline').classList.toggle('hide', !t.parcela);
-  document.getElementById('fApplyCredorGrupo').checked = true;
+  document.getElementById('fParcelaEscopoRow').classList.toggle('hide', !t.parcela);
+  document.getElementById('fParcelaEscopo').value = 'todas';
   document.getElementById('parceladoCheckline').classList.add('hide');
   document.getElementById('recorrenteCheckline').classList.add('hide');
   document.getElementById('fParcelado').checked = false;
@@ -1103,7 +1111,7 @@ function startEdit(id){
   document.getElementById('addBtn').textContent = 'Salvar edição';
   const banner = document.getElementById('editBanner');
   banner.classList.remove('hide');
-  document.getElementById('editBannerText').textContent = 'Editando lançamento de ' + t.data.split('-').reverse().join('/') + (t.parcela ? ' (parte de um parcelamento — só esta linha será alterada)' : '');
+  document.getElementById('editBannerText').textContent = 'Editando lançamento de ' + t.data.split('-').reverse().join('/') + (t.parcela ? ' (parte de um parcelamento — escolha abaixo se vale pra todas as parcelas)' : '');
 
   const applyFutureLine = document.getElementById('fApplyFutureCheckline');
   const promoteLine = document.getElementById('fPromoteCheckline');
@@ -1128,7 +1136,7 @@ function cancelEdit(){
   document.getElementById('fDesc').value='';
   document.getElementById('fNatureza').value='pessoal';
   document.getElementById('fCredor').value='';
-  document.getElementById('fApplyCredorGrupoCheckline').classList.add('hide');
+  document.getElementById('fParcelaEscopoRow').classList.add('hide');
   document.getElementById('parceladoCheckline').classList.remove('hide');
   document.getElementById('recorrenteCheckline').classList.remove('hide');
   document.getElementById('addBtn').textContent = 'Adicionar';
@@ -1328,15 +1336,29 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
 
     transactions[idx] = {...transactions[idx], data, descricao, categoria, tipo, natureza, valor:Math.abs(valor)};
     if(credor) transactions[idx].credor = credor; else delete transactions[idx].credor;
-    if(orig.parcela && document.getElementById('fApplyCredorGrupo').checked){
+    let msgEdicao = 'Lançamento atualizado.';
+    const escopo = orig.parcela ? document.getElementById('fParcelaEscopo').value : 'esta';
+    if(orig.parcela && escopo !== 'esta'){
+      // descrição sem o sufixo "(parcela X/Y)", que é refeito em cada parcela
+      const baseDesc = descricao.replace(/\s*\(parcela\s*\d+\/\d+\)\s*$/i,'').trim() || descricao;
+      const dataMudou = data !== orig.data;
+      let n = 0;
       transactions.forEach(t=>{
-        if(t.parcela && t.parcela.grupo===orig.parcela.grupo){ if(credor) t.credor = credor; else delete t.credor; }
+        if(!t.parcela || t.parcela.grupo !== orig.parcela.grupo) return;
+        if(escopo === 'proximas' && t.parcela.atual < orig.parcela.atual) return;
+        t.descricao = baseDesc + ' (parcela ' + t.parcela.atual + '/' + t.parcela.total + ')';
+        t.categoria = categoria; t.tipo = tipo; t.natureza = natureza; t.valor = Math.abs(valor);
+        if(credor) t.credor = credor; else delete t.credor;
+        // se a data foi alterada, as demais parcelas acompanham mês a mês
+        if(dataMudou) t.data = shiftDate(data, t.parcela.atual - orig.parcela.atual);
+        n++;
       });
+      msgEdicao = n + ' parcelas atualizadas.';
     }
     await persist();
     cancelEdit();
     closeAddModal();
-    showToast('Lançamento atualizado.');
+    showToast(msgEdicao);
     return;
   }
 
