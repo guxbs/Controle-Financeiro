@@ -194,8 +194,6 @@
   .hide{display:none !important;}
 
   textarea{width:100%;min-height:90px;font-family:'IBM Plex Mono',monospace;font-size:12px;resize:vertical;}
-  .import-note{font-size:12px;color:var(--ink-faint);margin:8px 0 12px;line-height:1.6;}
-  .import-note code{background:var(--surface-2);padding:1px 5px;border-radius:4px;}
   .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--gold);color:#FBF9F3;padding:10px 18px;border-radius:20px;font-size:13px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .25s;font-family:'Inter',sans-serif;z-index:50;}
   .toast.show{opacity:1;}
 
@@ -461,19 +459,6 @@
       </div>
       <div id="ledgerGroups"></div>
       <div class="empty" id="ledgerEmpty" style="display:none;">Nenhum lançamento encontrado com esses filtros.</div>
-    </div>
-
-    <div class="panels">
-      <div class="panel">
-        <h3>Importar extrato / fatura</h3>
-        <div class="import-note">
-          Cole aqui um JSON com os lançamentos (é isso que a Claude vai gerar depois de ler seu extrato ou fatura enviado no chat).
-          Campos: <code>data</code>, <code>descricao</code>, <code>categoria</code>, <code>tipo</code> (receita/despesa), <code>valor</code>, <code>natureza</code> (pessoal/profissional, opcional).
-          Opcional: <code>credor</code> (quem você deve pagar). Para compras parceladas, inclua também <code>parcelas</code> e <code>parcelaAtual</code>. Lançamentos idênticos já existentes são ignorados automaticamente.
-        </div>
-        <textarea id="importArea" placeholder='[{"data":"2026-07-05","descricao":"Notebook","categoria":"Outros","tipo":"despesa","valor":450.00,"natureza":"pessoal","parcelas":10,"parcelaAtual":1}]'></textarea>
-        <div class="form-actions"><button class="btn" id="importBtn">Importar lançamentos</button></div>
-      </div>
     </div>
 
     <div class="section">
@@ -1385,36 +1370,6 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
   document.getElementById('monthSelect').value = monthKey(data);
   closeAddModal();
   showToast(recorrente ? 'Recorrência criada — lançamentos gerados pros próximos 24 meses.' : 'Lançamento adicionado.');
-});
-
-// ---------- importação com proteção contra duplicidade ----------
-function jaExiste(cand){
-  return transactions.some(t=> t.data===cand.data && t.descricao===cand.descricao && t.tipo===cand.tipo && Math.abs(Number(t.valor)-Number(cand.valor))<0.005);
-}
-document.getElementById('importBtn').addEventListener('click', async ()=>{
-  const raw = document.getElementById('importArea').value.trim();
-  if(!raw){ showToast('Cole os lançamentos em JSON antes de importar.'); return; }
-  let parsed;
-  try{ parsed = JSON.parse(raw); } catch(e){ showToast('JSON inválido. Confira o formato.'); return; }
-  if(!Array.isArray(parsed)){ showToast('O JSON precisa ser uma lista de lançamentos.'); return; }
-  let count=0, ignorados=0;
-  parsed.forEach(item=>{
-    if(item && item.data && item.valor && item.tipo){
-      const base = { data:item.data, descricao:item.descricao||item.descrição||'Sem descrição', categoria:item.categoria||'Outros', tipo:item.tipo, natureza:item.natureza||'pessoal', valor:Math.abs(Number(item.valor)) };
-      const credorImp = (item.credor || item.pagarA || '').toString().trim();
-      if(item.parcelas && item.parcelas > 1){
-        const novas = gerarParcelas({...base, parcelas:item.parcelas, parcelaAtual:item.parcelaAtual||1, credor:credorImp});
-        novas.forEach(n=>{
-          if(jaExiste(n)){ ignorados++; } else { transactions.push(n); count++; }
-        });
-      } else {
-        if(jaExiste(base)){ ignorados++; } else { transactions.push({id:genId(), ...base, ...(credorImp ? {credor:credorImp} : {})}); count++; }
-      }
-    }
-  });
-  await persist();
-  document.getElementById('importArea').value='';
-  showToast(count + ' importado(s)' + (ignorados>0 ? ', ' + ignorados + ' ignorado(s) por já existir' : '') + '.');
 });
 
 // ---------- exportações ----------
