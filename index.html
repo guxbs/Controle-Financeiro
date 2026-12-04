@@ -262,6 +262,28 @@
   .trip-card .period{font-size:11px;color:var(--ink-faint);margin-bottom:10px;}
   .trip-card .spent{font-size:13px;}
 
+  .ledger-toolbar{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .ledger-toolbar select{ flex:1; min-width:200px; }
+  .ledger-group{
+    border:1px solid var(--line); border-radius:12px; margin-bottom:10px; background:var(--surface); overflow:hidden;
+  }
+  .group-header{
+    width:100%; display:flex; align-items:center; gap:10px; flex-wrap:wrap; text-align:left;
+    background:var(--surface-2); border:none; cursor:pointer; padding:12px 14px; font-family:'Inter',sans-serif;
+    color:var(--ink); font-size:14px;
+  }
+  .group-header:hover{ background:#ebebf2; }
+  .group-header .chev{ display:inline-block; transition:transform .15s; color:var(--ink-dim); font-size:12px; }
+  .ledger-group.collapsed .chev{ transform:rotate(-90deg); }
+  .group-dot{ width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+  .group-name{ font-family:'Poppins',sans-serif; font-weight:600; font-size:14px; }
+  .group-meta{ font-size:12px; color:var(--ink-faint); }
+  .group-total{ margin-left:auto; font-size:13px; font-weight:600; text-align:right; }
+  .group-total small{ font-weight:400; color:var(--ink-faint); font-size:11px; }
+  .group-body{ padding:4px 10px 8px; }
+  .ledger-group.collapsed .group-body{ display:none; }
+  .tag.credor{ background:var(--surface-2); }
+
   .fab{
     position:fixed; bottom:26px; right:24px; z-index:60;
     width:58px; height:58px; border-radius:50%; background:var(--gold); color:#fff;
@@ -428,10 +450,16 @@
           <option value="viagem">Só Viagens</option>
         </select>
       </div>
-      <table class="responsive-table">
-        <thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th>Natureza</th><th>Tipo</th><th class="right">Valor</th><th class="right">Saldo</th><th></th></tr></thead>
-        <tbody id="ledgerBody"></tbody>
-      </table>
+      <div class="ledger-toolbar">
+        <select id="ledgerView">
+          <option value="grupos">Agrupar por quem devo pagar</option>
+          <option value="lista">Lista única</option>
+        </select>
+        <button class="btn btn-small" id="expandAllBtn">Expandir todos</button>
+        <button class="btn btn-small" id="collapseAllBtn">Minimizar todos</button>
+        <button class="btn btn-small" id="bulkCredorBtn" title="Define o credor de todos os lançamentos que estão aparecendo agora (use a busca ou os filtros acima pra selecionar)">Definir credor dos filtrados</button>
+      </div>
+      <div id="ledgerGroups"></div>
       <div class="empty" id="ledgerEmpty" style="display:none;">Nenhum lançamento encontrado com esses filtros.</div>
     </div>
 
@@ -441,7 +469,7 @@
         <div class="import-note">
           Cole aqui um JSON com os lançamentos (é isso que a Claude vai gerar depois de ler seu extrato ou fatura enviado no chat).
           Campos: <code>data</code>, <code>descricao</code>, <code>categoria</code>, <code>tipo</code> (receita/despesa), <code>valor</code>, <code>natureza</code> (pessoal/profissional, opcional).
-          Para compras parceladas, inclua também <code>parcelas</code> e <code>parcelaAtual</code>. Lançamentos idênticos já existentes são ignorados automaticamente.
+          Opcional: <code>credor</code> (quem você deve pagar). Para compras parceladas, inclua também <code>parcelas</code> e <code>parcelaAtual</code>. Lançamentos idênticos já existentes são ignorados automaticamente.
         </div>
         <textarea id="importArea" placeholder='[{"data":"2026-07-05","descricao":"Notebook","categoria":"Outros","tipo":"despesa","valor":450.00,"natureza":"pessoal","parcelas":10,"parcelaAtual":1}]'></textarea>
         <div class="form-actions"><button class="btn" id="importBtn">Importar lançamentos</button></div>
@@ -551,6 +579,7 @@
       <a id="cancelEditLink">Cancelar edição</a>
     </div>
     <label class="checkline hide" id="fApplyFutureCheckline"><input type="checkbox" id="fApplyFuture" checked> Aplicar essa mudança a partir deste mês em diante (todos os futuros dessa recorrência)</label>
+    <label class="checkline hide" id="fApplyCredorGrupoCheckline"><input type="checkbox" id="fApplyCredorGrupo" checked> Aplicar o credor a todas as parcelas deste parcelamento</label>
     <label class="checkline hide" id="fPromoteCheckline"><input type="checkbox" id="fPromote"> Transformar em recorrente a partir deste mês (gera os próximos 24 meses)</label>
     <div class="form-row">
       <div><label>Data</label><input type="date" id="fData"></div>
@@ -564,6 +593,12 @@
     <div class="form-row">
       <div><label>Natureza</label><select id="fNatureza"><option value="pessoal">Pessoal</option><option value="profissional">Profissional</option><option value="viagem">Viagem</option></select></div>
       <div></div>
+    </div>
+    <div class="form-row full">
+      <div><label>Quem devo pagar (opcional)</label>
+        <input type="text" id="fCredor" list="credorList" placeholder="Ex: Nubank, Renner, Shopee, Fulano...">
+        <datalist id="credorList"></datalist>
+      </div>
     </div>
     <div class="new-cat-row">
       <input type="text" id="newCatInput" placeholder="Nova categoria personalizada...">
@@ -748,7 +783,7 @@ document.getElementById('addCatBtn').addEventListener('click', async ()=>{
 });
 
 // ---------- Parcelamento ----------
-function gerarParcelas({data, descricao, categoria, tipo, valor, natureza, parcelas, parcelaAtual, viagemRef}){
+function gerarParcelas({data, descricao, categoria, tipo, valor, natureza, parcelas, parcelaAtual, viagemRef, credor}){
   const grupo = genId();
   const out = [];
   const restantes = parcelas - parcelaAtual + 1;
@@ -760,13 +795,14 @@ function gerarParcelas({data, descricao, categoria, tipo, valor, natureza, parce
       categoria, tipo, natureza: natureza || 'pessoal',
       valor: Math.abs(Number(valor)),
       parcela: {grupo, atual: parcelaAtual+i, total: parcelas},
-      ...(viagemRef ? {viagemRef} : {})
+      ...(viagemRef ? {viagemRef} : {}),
+      ...(credor ? {credor} : {})
     });
   }
   return out;
 }
 const RECORRENTE_MESES_ADIANTE = 24; // horizonte de materialização automática
-function gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza}){
+function gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza, credor}){
   const recId = genId();
   const out = [];
   for(let i=0; i<RECORRENTE_MESES_ADIANTE; i++){
@@ -775,7 +811,8 @@ function gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza}){
       data: shiftDate(data, i),
       descricao, categoria, tipo, natureza: natureza || 'pessoal',
       valor: Math.abs(Number(valor)),
-      recorrenteRef: recId
+      recorrenteRef: recId,
+      ...(credor ? {credor} : {})
     });
   }
   return {recId, novasTransacoes: out};
@@ -849,57 +886,9 @@ function render(){
   // apenas meses até o selecionado (exclui parcelas/recorrentes já pré-lançadas no futuro distante)
   const last6 = allKeys.filter(k=>k<=key).slice(-6);
 
-  // ledger com filtros
-  const filtered = getFilteredItems(key);
-  const ledgerBody = document.getElementById('ledgerBody');
-  const ledgerEmpty = document.getElementById('ledgerEmpty');
-  if(filtered.length===0){
-    ledgerBody.innerHTML=''; ledgerEmpty.style.display='block';
-  }else{
-    ledgerEmpty.style.display='none';
-    // saldo corrente calculado sobre TODOS os itens do mês (não só os filtrados), pra não distorcer
-    const runningMap = {};
-    let running=0;
-    items.forEach(t=>{ running += t.tipo==='receita'?Number(t.valor):-Number(t.valor); runningMap[t.id]=running; });
-    ledgerBody.innerHTML = filtered.map(t=>{
-      const parcelaTag = t.parcela ? `<span class="tag mini">${t.parcela.atual}/${t.parcela.total}</span>` : '';
-      const recTag = t.recorrenteRef ? `<span class="tag mini">recorrente</span>` : '';
-      const viagemNome = t.viagemRef ? (viagens.find(v=>v.id===t.viagemRef)||{}).nome : null;
-      const viagemTag = viagemNome ? `<span class="tag mini">✈ ${viagemNome}</span>` : '';
-      const naturezaLabel = t.natureza==='profissional' ? 'Profissional' : (t.natureza==='viagem' ? 'Viagem' : 'Pessoal');
-      return `<tr class="${t.confirmado?'confirmed':''}">
-        <td data-label="Confirmado"><input type="checkbox" class="confirm-check" data-id="${t.id}" ${t.confirmado?'checked':''} title="Marcar como confirmado/pago"></td>
-        <td class="num" data-label="Data">${t.data.split('-').reverse().join('/')}</td>
-        <td data-label="Descrição">${t.descricao}${parcelaTag}${recTag}${viagemTag}</td>
-        <td data-label="Categoria"><span class="tag" ${tagStyle(catColor(t.categoria))}>${t.categoria}</span></td>
-        <td data-label="Natureza"><span class="tag">${naturezaLabel}</span></td>
-        <td data-label="Tipo" class="${t.tipo==='receita'?'pos':'neg'}">${t.tipo==='receita'?'Receita':'Despesa'}</td>
-        <td data-label="Valor" class="right num ${t.tipo==='receita'?'pos':'neg'}">${t.tipo==='receita'?'+':'-'} ${fmt(Number(t.valor))}</td>
-        <td data-label="Saldo" class="right num">${fmt(runningMap[t.id])}</td>
-        <td><button class="edit-btn" data-id="${t.id}" title="Editar">✎</button><button class="del" data-id="${t.id}" title="Remover">×</button></td>
-      </tr>`;
-    }).join('');
-    ledgerBody.querySelectorAll('.confirm-check').forEach(chk=>{
-      chk.addEventListener('change', async ()=>{
-        const tx = transactions.find(x=>x.id===chk.dataset.id);
-        if(tx){
-          tx.confirmado = chk.checked;
-          chk.closest('tr').classList.toggle('confirmed', chk.checked);
-          await persist();
-        }
-      });
-    });
-    ledgerBody.querySelectorAll('.del').forEach(btn=>{
-      btn.addEventListener('click', async ()=>{
-        transactions = transactions.filter(t=>t.id!==btn.dataset.id);
-        await persist();
-        showToast('Lançamento removido.');
-      });
-    });
-    ledgerBody.querySelectorAll('.edit-btn').forEach(btn=>{
-      btn.addEventListener('click', ()=> startEdit(btn.dataset.id));
-    });
-  }
+  // ledger com filtros (agrupado por credor ou lista única)
+  try{ renderLedger(key, items); }catch(e){ console.error('Erro na tabela de lançamentos:', e); }
+  try{ renderCredorList(); }catch(e){ console.error('Erro na lista de credores:', e); }
 
   try{ renderCatChart(items.filter(t=>t.tipo==='despesa')); }catch(e){ console.error('Erro no gráfico de categorias:', e); }
   try{ renderTrendChart(last6, key); }catch(e){ console.error('Erro no gráfico de tendência:', e); }
@@ -907,6 +896,165 @@ function render(){
   try{ renderForecast(key); }catch(e){ console.error('Erro na previsão:', e); }
   try{ renderPrevistoRealizado(key); }catch(e){ console.error('Erro em previsto vs realizado:', e); }
 }
+
+// ---------- Lançamentos: grupos por credor ----------
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+let collapsedGroups = new Set();
+try{ collapsedGroups = new Set(JSON.parse(localStorage.getItem('lc_collapsed_groups')||'[]')); }catch(e){}
+let ledgerView = localStorage.getItem('lc_ledger_view') || 'grupos';
+let currentGroupKeys = [];
+function saveCollapsed(){ localStorage.setItem('lc_collapsed_groups', JSON.stringify(Array.from(collapsedGroups))); }
+
+function groupKeyFor(t){ return t.tipo==='receita' ? '__receitas' : (t.credor ? t.credor : '__sem'); }
+function groupLabel(k){ return k==='__receitas' ? 'Receitas (a receber)' : (k==='__sem' ? 'Sem credor definido' : k); }
+function groupColor(k){ return k==='__receitas' ? '#2ECC71' : (k==='__sem' ? '#8A8A93' : catColor(k)); }
+
+function ledgerRowHtml(t, runningMap){
+  const showSaldo = !!runningMap;
+  const parcelaTag = t.parcela ? `<span class="tag mini">${t.parcela.atual}/${t.parcela.total}</span>` : '';
+  const recTag = t.recorrenteRef ? `<span class="tag mini">recorrente</span>` : '';
+  const viagemNome = t.viagemRef ? (viagens.find(v=>v.id===t.viagemRef)||{}).nome : null;
+  const viagemTag = viagemNome ? `<span class="tag mini">✈ ${esc(viagemNome)}</span>` : '';
+  const credorTag = (showSaldo && t.credor) ? `<span class="tag mini credor">→ ${esc(t.credor)}</span>` : '';
+  const naturezaLabel = t.natureza==='profissional' ? 'Profissional' : (t.natureza==='viagem' ? 'Viagem' : 'Pessoal');
+  return `<tr class="${t.confirmado?'confirmed':''}">
+    <td data-label="Confirmado"><input type="checkbox" class="confirm-check" data-id="${t.id}" ${t.confirmado?'checked':''} title="Marcar como confirmado/pago"></td>
+    <td class="num" data-label="Data">${t.data.split('-').reverse().join('/')}</td>
+    <td data-label="Descrição">${esc(t.descricao)}${parcelaTag}${recTag}${viagemTag}${credorTag}</td>
+    <td data-label="Categoria"><span class="tag" ${tagStyle(catColor(t.categoria))}>${esc(t.categoria)}</span></td>
+    <td data-label="Natureza"><span class="tag">${naturezaLabel}</span></td>
+    <td data-label="Tipo" class="${t.tipo==='receita'?'pos':'neg'}">${t.tipo==='receita'?'Receita':'Despesa'}</td>
+    <td data-label="Valor" class="right num ${t.tipo==='receita'?'pos':'neg'}">${t.tipo==='receita'?'+':'-'} ${fmt(Number(t.valor))}</td>
+    ${showSaldo ? `<td data-label="Saldo" class="right num">${fmt(runningMap[t.id])}</td>` : ''}
+    <td><button class="edit-btn" data-id="${t.id}" title="Editar">✎</button><button class="del" data-id="${t.id}" title="Remover">×</button></td>
+  </tr>`;
+}
+function ledgerTableHtml(rowsHtml, showSaldo){
+  return `<table class="responsive-table">
+    <thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th>Natureza</th><th>Tipo</th><th class="right">Valor</th>${showSaldo?'<th class="right">Saldo</th>':''}<th></th></tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>`;
+}
+
+function renderLedger(key, items){
+  const container = document.getElementById('ledgerGroups');
+  const ledgerEmpty = document.getElementById('ledgerEmpty');
+  const filtered = getFilteredItems(key);
+  const groupMode = ledgerView === 'grupos';
+  document.getElementById('expandAllBtn').style.display = groupMode ? '' : 'none';
+  document.getElementById('collapseAllBtn').style.display = groupMode ? '' : 'none';
+
+  if(filtered.length===0){
+    container.innerHTML=''; ledgerEmpty.style.display='block'; currentGroupKeys=[]; return;
+  }
+  ledgerEmpty.style.display='none';
+
+  if(!groupMode){
+    // saldo corrente calculado sobre TODOS os itens do mês (não só os filtrados), pra não distorcer
+    const runningMap = {};
+    let running=0;
+    items.forEach(t=>{ running += t.tipo==='receita'?Number(t.valor):-Number(t.valor); runningMap[t.id]=running; });
+    container.innerHTML = ledgerTableHtml(filtered.map(t=>ledgerRowHtml(t, runningMap)).join(''), true);
+    currentGroupKeys = [];
+  } else {
+    const groups = {};
+    filtered.forEach(t=>{ const k = groupKeyFor(t); (groups[k] = groups[k] || []).push(t); });
+    const keys = Object.keys(groups).sort((a,b)=>{
+      if(a==='__receitas') return -1; if(b==='__receitas') return 1;
+      if(a==='__sem') return 1; if(b==='__sem') return -1;
+      return a.localeCompare(b,'pt-BR');
+    });
+    currentGroupKeys = keys;
+    container.innerHTML = keys.map(k=>{
+      const list = groups[k];
+      const total = list.reduce((a,t)=>a+Number(t.valor),0);
+      const pending = list.filter(t=>!t.confirmado).reduce((a,t)=>a+Number(t.valor),0);
+      const verb = k==='__receitas' ? 'a receber' : 'a pagar';
+      const totalTxt = pending===0 ? '✓ tudo confirmado' : (fmt(pending) + ' ' + verb);
+      const collapsed = collapsedGroups.has(k);
+      return `<div class="ledger-group ${collapsed?'collapsed':''}">
+        <button type="button" class="group-header" data-key="${encodeURIComponent(k)}">
+          <span class="chev">▾</span>
+          <span class="group-dot" style="background:${groupColor(k)}"></span>
+          <span class="group-name">${esc(groupLabel(k))}</span>
+          <span class="group-meta">${list.length} lançamento${list.length>1?'s':''}</span>
+          <span class="group-total num">${totalTxt}<small> · total ${fmt(total)}</small></span>
+        </button>
+        <div class="group-body">${ledgerTableHtml(list.map(t=>ledgerRowHtml(t, null)).join(''), false)}</div>
+      </div>`;
+    }).join('');
+    container.querySelectorAll('.group-header').forEach(h=>{
+      h.addEventListener('click', ()=>{
+        const k = decodeURIComponent(h.dataset.key);
+        const wrap = h.parentElement;
+        const nowCollapsed = !wrap.classList.contains('collapsed');
+        wrap.classList.toggle('collapsed', nowCollapsed);
+        if(nowCollapsed) collapsedGroups.add(k); else collapsedGroups.delete(k);
+        saveCollapsed();
+      });
+    });
+  }
+
+  container.querySelectorAll('.confirm-check').forEach(chk=>{
+    chk.addEventListener('change', async ()=>{
+      const tx = transactions.find(x=>x.id===chk.dataset.id);
+      if(tx){
+        tx.confirmado = chk.checked;
+        chk.closest('tr').classList.toggle('confirmed', chk.checked);
+        await persist();
+      }
+    });
+  });
+  container.querySelectorAll('.del').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      transactions = transactions.filter(t=>t.id!==btn.dataset.id);
+      await persist();
+      showToast('Lançamento removido.');
+    });
+  });
+  container.querySelectorAll('.edit-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> startEdit(btn.dataset.id));
+  });
+}
+
+function renderCredorList(){
+  const nomes = Array.from(new Set(transactions.map(t=>t.credor).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  document.getElementById('credorList').innerHTML = nomes.map(n=>`<option value="${esc(n)}"></option>`).join('');
+}
+
+document.getElementById('ledgerView').value = ledgerView;
+document.getElementById('ledgerView').addEventListener('change', (e)=>{
+  ledgerView = e.target.value;
+  localStorage.setItem('lc_ledger_view', ledgerView);
+  render();
+});
+document.getElementById('expandAllBtn').addEventListener('click', ()=>{
+  collapsedGroups.clear(); saveCollapsed(); render();
+});
+document.getElementById('collapseAllBtn').addEventListener('click', ()=>{
+  currentGroupKeys.forEach(k=>collapsedGroups.add(k)); saveCollapsed(); render();
+});
+document.getElementById('bulkCredorBtn').addEventListener('click', async ()=>{
+  const key = document.getElementById('monthSelect').value;
+  const alvo = getFilteredItems(key).filter(t=>t.tipo==='despesa');
+  if(alvo.length===0){ showToast('Nenhuma despesa visível pra definir o credor.'); return; }
+  const existentes = Array.from(new Set(transactions.map(t=>t.credor).filter(Boolean)));
+  const nome = prompt('Quem você deve pagar nessas ' + alvo.length + ' despesas que estão aparecendo?' + (existentes.length ? '\n\nJá cadastrados: ' + existentes.join(', ') : '') + '\n\n(Parcelamentos e recorrências também são atualizados nos meses seguintes. Deixe em branco pra limpar o credor.)');
+  if(nome === null) return;
+  const credor = nome.trim();
+  const ids = new Set(alvo.map(t=>t.id));
+  const grupos = new Set(alvo.filter(t=>t.parcela).map(t=>t.parcela.grupo));
+  const recs = new Set(alvo.filter(t=>t.recorrenteRef).map(t=>t.recorrenteRef));
+  let n = 0;
+  transactions.forEach(t=>{
+    if(ids.has(t.id) || (t.parcela && grupos.has(t.parcela.grupo)) || (t.recorrenteRef && recs.has(t.recorrenteRef))){
+      if(credor) t.credor = credor; else delete t.credor;
+      n++;
+    }
+  });
+  await persist();
+  showToast(credor ? ('Credor "' + credor + '" definido em ' + n + ' lançamento(s).') : 'Credor removido.');
+});
 
 function openAddModal(){ document.getElementById('addModalOverlay').classList.add('show'); }
 function closeAddModal(){ document.getElementById('addModalOverlay').classList.remove('show'); }
@@ -921,6 +1069,9 @@ function startEdit(id){
   document.getElementById('fCategoria').value = t.categoria;
   document.getElementById('fTipo').value = t.tipo;
   document.getElementById('fNatureza').value = t.natureza || 'pessoal';
+  document.getElementById('fCredor').value = t.credor || '';
+  document.getElementById('fApplyCredorGrupoCheckline').classList.toggle('hide', !t.parcela);
+  document.getElementById('fApplyCredorGrupo').checked = true;
   document.getElementById('parceladoCheckline').classList.add('hide');
   document.getElementById('recorrenteCheckline').classList.add('hide');
   document.getElementById('fParcelado').checked = false;
@@ -953,6 +1104,8 @@ function cancelEdit(){
   document.getElementById('fValor').value='';
   document.getElementById('fDesc').value='';
   document.getElementById('fNatureza').value='pessoal';
+  document.getElementById('fCredor').value='';
+  document.getElementById('fApplyCredorGrupoCheckline').classList.add('hide');
   document.getElementById('parceladoCheckline').classList.remove('hide');
   document.getElementById('recorrenteCheckline').classList.remove('hide');
   document.getElementById('addBtn').textContent = 'Adicionar';
@@ -1108,6 +1261,7 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
   const categoria = document.getElementById('fCategoria').value;
   const tipo = document.getElementById('fTipo').value;
   const natureza = document.getElementById('fNatureza').value;
+  const credor = document.getElementById('fCredor').value.trim();
   if(!data || !valor || !descricao){ showToast('Preencha data, descrição e valor.'); return; }
 
   if(editingId){
@@ -1123,12 +1277,13 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
       transactions.forEach(t=>{
         if(t.recorrenteRef===recId && monthKey(t.data) >= fromKey){
           t.descricao = descricao; t.categoria = categoria; t.tipo = tipo; t.natureza = natureza; t.valor = Math.abs(valor);
+          if(credor) t.credor = credor; else delete t.credor;
         }
       });
       const thisIdx = transactions.findIndex(t=>t.id===editingId);
       if(thisIdx>=0) transactions[thisIdx].data = data;
       const recTemplate = recorrentes.find(r=>r.id===recId);
-      if(recTemplate){ recTemplate.descricao=descricao; recTemplate.categoria=categoria; recTemplate.tipo=tipo; recTemplate.natureza=natureza; recTemplate.valor=Math.abs(valor); }
+      if(recTemplate){ recTemplate.descricao=descricao; recTemplate.categoria=categoria; recTemplate.tipo=tipo; recTemplate.natureza=natureza; recTemplate.valor=Math.abs(valor); if(credor) recTemplate.credor=credor; else delete recTemplate.credor; }
       await persist();
       cancelEdit();
       closeAddModal();
@@ -1138,9 +1293,9 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
 
     if(promote){
       transactions.splice(idx,1);
-      const {recId, novasTransacoes} = gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza});
+      const {recId, novasTransacoes} = gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza, credor});
       transactions.push(...novasTransacoes);
-      recorrentes.push({id:recId, descricao, categoria, tipo, valor:Math.abs(valor), natureza});
+      recorrentes.push({id:recId, descricao, categoria, tipo, valor:Math.abs(valor), natureza, ...(credor ? {credor} : {})});
       await persist();
       cancelEdit();
       closeAddModal();
@@ -1149,6 +1304,12 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
     }
 
     transactions[idx] = {...transactions[idx], data, descricao, categoria, tipo, natureza, valor:Math.abs(valor)};
+    if(credor) transactions[idx].credor = credor; else delete transactions[idx].credor;
+    if(orig.parcela && document.getElementById('fApplyCredorGrupo').checked){
+      transactions.forEach(t=>{
+        if(t.parcela && t.parcela.grupo===orig.parcela.grupo){ if(credor) t.credor = credor; else delete t.credor; }
+      });
+    }
     await persist();
     cancelEdit();
     closeAddModal();
@@ -1163,17 +1324,17 @@ document.getElementById('addBtn').addEventListener('click', async ()=>{
     const parcelas = parseInt(document.getElementById('fParcelas').value, 10);
     const parcelaAtual = parseInt(document.getElementById('fParcelaAtual').value, 10) || 1;
     if(!parcelas || parcelas < 2 || parcelaAtual > parcelas){ showToast('Confira o número de parcelas.'); return; }
-    transactions.push(...gerarParcelas({data, descricao, categoria, tipo, valor, natureza, parcelas, parcelaAtual}));
+    transactions.push(...gerarParcelas({data, descricao, categoria, tipo, valor, natureza, parcelas, parcelaAtual, credor}));
   } else if(recorrente){
-    const {recId, novasTransacoes} = gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza});
+    const {recId, novasTransacoes} = gerarRecorrentes({data, descricao, categoria, tipo, valor, natureza, credor});
     transactions.push(...novasTransacoes);
-    recorrentes.push({id:recId, descricao, categoria, tipo, valor:Math.abs(valor), natureza});
+    recorrentes.push({id:recId, descricao, categoria, tipo, valor:Math.abs(valor), natureza, ...(credor ? {credor} : {})});
   } else {
-    transactions.push({id:genId(), data, descricao, categoria, tipo, natureza, valor:Math.abs(valor)});
+    transactions.push({id:genId(), data, descricao, categoria, tipo, natureza, valor:Math.abs(valor), ...(credor ? {credor} : {})});
   }
   await persist();
 
-  document.getElementById('fValor').value=''; document.getElementById('fDesc').value='';
+  document.getElementById('fValor').value=''; document.getElementById('fDesc').value=''; document.getElementById('fCredor').value='';
   document.getElementById('fParcelado').checked=false; document.getElementById('fRecorrente').checked=false;
   document.getElementById('parceladoField').classList.remove('show');
   document.getElementById('monthSelect').value = monthKey(data);
@@ -1195,13 +1356,14 @@ document.getElementById('importBtn').addEventListener('click', async ()=>{
   parsed.forEach(item=>{
     if(item && item.data && item.valor && item.tipo){
       const base = { data:item.data, descricao:item.descricao||item.descrição||'Sem descrição', categoria:item.categoria||'Outros', tipo:item.tipo, natureza:item.natureza||'pessoal', valor:Math.abs(Number(item.valor)) };
+      const credorImp = (item.credor || item.pagarA || '').toString().trim();
       if(item.parcelas && item.parcelas > 1){
-        const novas = gerarParcelas({...base, parcelas:item.parcelas, parcelaAtual:item.parcelaAtual||1});
+        const novas = gerarParcelas({...base, parcelas:item.parcelas, parcelaAtual:item.parcelaAtual||1, credor:credorImp});
         novas.forEach(n=>{
           if(jaExiste(n)){ ignorados++; } else { transactions.push(n); count++; }
         });
       } else {
-        if(jaExiste(base)){ ignorados++; } else { transactions.push({id:genId(), ...base}); count++; }
+        if(jaExiste(base)){ ignorados++; } else { transactions.push({id:genId(), ...base, ...(credorImp ? {credor:credorImp} : {})}); count++; }
       }
     }
   });
@@ -1219,9 +1381,9 @@ document.getElementById('exportBtn').addEventListener('click', ()=>{
 });
 document.getElementById('exportCsvBtn').addEventListener('click', ()=>{
   const esc = (s)=> '"' + String(s).replace(/"/g,'""') + '"';
-  const rows = [['Data','Descrição','Categoria','Natureza','Tipo','Valor'].map(esc).join(';')];
+  const rows = [['Data','Descrição','Categoria','Natureza','Tipo','Credor','Valor'].map(esc).join(';')];
   transactions.slice().sort((a,b)=>a.data.localeCompare(b.data)).forEach(t=>{
-    rows.push([t.data.split('-').reverse().join('/'), t.descricao, t.categoria, t.natureza==='profissional'?'Profissional':(t.natureza==='viagem'?'Viagem':'Pessoal'), t.tipo==='receita'?'Receita':'Despesa', Number(t.valor).toFixed(2).replace('.',',')].map(esc).join(';'));
+    rows.push([t.data.split('-').reverse().join('/'), t.descricao, t.categoria, t.natureza==='profissional'?'Profissional':(t.natureza==='viagem'?'Viagem':'Pessoal'), t.tipo==='receita'?'Receita':'Despesa', t.credor||'', Number(t.valor).toFixed(2).replace('.',',')].map(esc).join(';'));
   });
   const blob = new Blob(['\uFEFF' + rows.join('\r\n')], {type:'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
